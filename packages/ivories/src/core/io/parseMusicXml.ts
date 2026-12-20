@@ -6,7 +6,7 @@
 // - Each part + staff with at least one sounding note becomes a Voice.
 // - Grace notes are skipped (they carry no <duration>, so they have no
 //   musical time of their own); cue notes advance time but are not played.
-// - Repeats and endings are NOT unrolled: the score plays straight through.
+// - Barline repeats and endings share one performance order across all parts.
 // - Ties (<tie type="start|stop">, the sounding element, not <tied>) are
 //   merged into one NoteEvent per tied chain.
 // - Velocity is 80 unless a <sound dynamics> (or a note's own dynamics
@@ -25,6 +25,7 @@ import { Key } from 'tonal'
 import { buildTempoMap } from '../model/tempoMap'
 import { normaliseTimeSignatures } from '../model/timeSignatures'
 import { makeVoice, retimeScore } from './parseMidi'
+import { musicXmlMeasureOrder } from './musicXmlRepeats'
 import { GM_DRUMS, instrumentForProgram } from '../audio/sounds'
 import type { NoteEvent, ScoreDocument, TempoSetting, TimeSigEvent, Voice } from '../model/types'
 
@@ -134,7 +135,6 @@ function keySignatureOf(keyEl: Element, chromatic = 0): ScoreDocument['keySignat
 // ---- the walk ----
 
 interface RawNote {
-  measure: number
   off: number          // ticks (float) from the measure start
   dur: number          // ticks (float)
   pitch: number
@@ -146,8 +146,8 @@ interface RawNote {
   /** Written pitch class ("F#", "Bb"), untransposed parts only. */
   spelling?: string
 }
-interface Timed { measure: number; off: number }
-interface RawTempo extends Timed { bpm: number; rank: number }  // rank: <sound> 0, <metronome> 1
+interface RawTempo { off: number; bpm: number; rank: number; order: number } // <sound> 0, <metronome> 1
+interface MeasureVisit { start: number; position: number; tieGroup: number }
 interface PartInfo {
   id: string
   name: string
@@ -198,16 +198,19 @@ export function parseMusicXml(
 
   const ppq = MUSICXML_PPQ
   const measureLen: number[] = []          // max content length over parts, per measure index
-  const tempos: RawTempo[] = []
+  const tempos: RawTempo[][] = []
+  const barlines: Element[][] = []
+  const measureWork: number[] = []
+  let tempoOrder = 0
   /** Part 1's signature in force in each measure: the bar grid. */
   const sigAt: { numerator: number; denominator: number }[] = []
   /** Each part's first <key>, and the part's chromatic transposition (null = none). */
   const keys: { el: Element; chromatic: number | null }[] = []
-  const perPart: { id: string; notes: RawNote[]; staves: number; percussion: boolean }[] = []
+  const perPart: { id: string; notes: RawNote[][]; staves: number; percussion: boolean }[] = []
 
   parts.forEach((part, partIndex) => {
     const id = part.getAttribute('id') ?? `P${partIndex + 1}`
-    const notes: RawNote[] = []
+    const notes: RawNote[][] = []
     let divisions = 1
     let staves = 1
     let velocity = DEFAULT_VELOCITY
@@ -220,6 +223,8 @@ export function parseMusicXml(
     const unpitchedOf = partInfo.get(id)?.unpitched ?? new Map<string, number>()
 
     kids(part, 'measure').forEach((measure, mi) => {
+      const measureNotes: RawNote[] = []
+      const measureTempos = tempos[mi] ??= []
       let cursor = 0
       let maxPos = 0
       let lastStart = 0
@@ -228,7 +233,7 @@ export function parseMusicXml(
       const readSound = (s: Element | null, at: number) => {
         if (!s) return
         const t = attrNum(s, 'tempo')
-        if (t !== null && t > 0) tempos.push({ measure: mi, off: at, bpm: t, rank: 0 })
+        if (t !== null && t > 0) measureTempos.push({ off: at, bpm: t, rank: 0, order: tempoOrder++ })
         const dyn = attrNum(s, 'dynamics')
         if (dyn !== null && dyn >= 0) velocity = clampVel(dyn)
       }
@@ -265,11 +270,12 @@ export function parseMusicXml(
             for (const dt of kids(el, 'direction-type')) {
               const m = kid(dt, 'metronome')
               const bpm = m ? metronomeBpm(m) : null
-              if (bpm !== null) tempos.push({ measure: mi, off: at, bpm, rank: 1 })
+              if (bpm !== null) measureTempos.push({ off: at, bpm, rank: 1, order: tempoOrder++ })
             }
             readSound(kid(el, 'sound'), at)
             break
           }
+          case 'barline': (barlines[mi] ??= []).push(el); break
           case 'note': {
             if (kid(el, 'grace')) break                       // no time of its own: skipped
             const isChord = !!kid(el, 'chord')
@@ -303,8 +309,8 @@ export function parseMusicXml(
             if (pitch === null || pitch < 0 || pitch > 127 || dur <= 0) break
             const ties = kids(el, 'tie').map((t) => t.getAttribute('type'))
             const noteDyn = attrNum(el, 'dynamics')
-            notes.push({
-              measure: mi, off: start, dur, pitch, staff, voice, spelling,
+            measureNotes.push({
+              off: start, dur, pitch, staff, voice, spelling,
               velocity: noteDyn !== null && noteDyn >= 0 ? clampVel(noteDyn) : velocity,
               tieStart: ties.includes('start'), tieStop: ties.includes('stop'),
             })
@@ -314,6 +320,8 @@ export function parseMusicXml(
       }
       // An empty measure contributes 0: it must not stretch another part's short bar.
       measureLen[mi] = Math.max(measureLen[mi] ?? 0, maxPos)
+      if (measureNotes.length) notes[mi] = measureNotes
+      measureWork[mi] = (measureWork[mi] ?? 1) + measureNotes.length
       if (partIndex === 0) sigAt[mi] = lastSig
     })
     if (firstKey) keys.push({ el: firstKey, chromatic })
@@ -324,37 +332,64 @@ export function parseMusicXml(
   const keySrc = keys.find((k) => !k.chromatic) ?? keys[0]
   const keySignature = keySrc ? keySignatureOf(keySrc.el, keySrc.chromatic ?? 0) : null
 
-  // Shared measure starts keep the parts aligned bar by bar. A bar empty in
-  // every part takes part 1's signature length.
+  // Resolve lengths and signatures on the written grid before laying out
+  // repeated visits. A bar empty in every part takes part 1's signature length.
   const barLen = (sig: { numerator: number; denominator: number }) => (ppq * 4 * sig.numerator) / sig.denominator
-  const measureStart: number[] = []
-  const timeSigs: TimeSigEvent[] = []
-  let acc = 0
   let sig = { numerator: 4, denominator: 4 }
-  for (let i = 0; i < measureLen.length; i++) {
+  const meter = measureLen.map((len, i) => {
     sig = sigAt[i] ?? sig
     // Empty in every part: the signature's length. Within half a tick of it
     // (float drift from odd divisions): exactly it, so no spurious partial bar.
-    if (!(measureLen[i] > 0) || Math.abs(measureLen[i] - barLen(sig)) < 0.5) measureLen[i] = barLen(sig)
-    measureStart[i] = acc
+    const nominal = barLen(sig)
+    if (!(len > 0) || Math.abs(len - nominal) < 0.5) len = nominal
+    const partial = len !== nominal ? spanningSig(len, sig.denominator, ppq) : null
+    measureWork[i] += tempos[i].length
+    tempos[i].sort((a, b) => a.off - b.off)
+    return { len, sig, partial }
+  })
+  const order = musicXmlMeasureOrder(barlines, measureWork)
+  const timeSigs: TimeSigEvent[] = []
+  const byTick = new Map<number, RawTempo>()
+  const entryBpm: number[] = []
+  let bpm = buildTempoMap([], ppq)[0].bpm
+  let acc = 0
+  let prevMeasure = -1
+  let tieGroup = 0
+  const visits: MeasureVisit[][] = []
+  order.forEach((measure, position) => {
+    const { len, sig, partial } = meter[measure]
     const at = Math.round(acc)
-    const partial = measureLen[i] !== barLen(sig) ? spanningSig(measureLen[i], sig.denominator, ppq) : null
+    const rewind = measure <= prevMeasure
+    if (rewind) {
+      tieGroup++
+      // Re-enter at the tempo heard on entry to the repeat. An explicit
+      // tempo at the destination still wins over this restored value.
+      const restore = entryBpm[measure] ?? bpm
+      if (restore !== bpm || byTick.has(at)) {
+        byTick.set(at, { off: 0, bpm: restore, rank: 2, order: 0 })
+      }
+      bpm = restore
+    }
+    entryBpm[measure] = bpm
+    prevMeasure = measure
+
+    for (const tempo of tempos[measure]) {
+      const ticks = Math.round(acc + tempo.off)
+      const current = byTick.get(ticks)
+      // Sound beats metronome, with ties going to the earlier part.
+      if (!current || tempo.rank < current.rank || (tempo.rank === current.rank && tempo.order < current.order)) {
+        byTick.set(ticks, tempo)
+      }
+      if (ticks <= Math.round(acc + len)) bpm = byTick.get(ticks)!.bpm
+    }
     const eff = partial ?? sig
     const prev = timeSigs[timeSigs.length - 1]
     if (!prev || prev.numerator !== eff.numerator || prev.denominator !== eff.denominator || partial) {
       timeSigs.push({ ticks: at, ...eff })
     }
-    acc += measureLen[i]
-  }
-  const abs = (t: Timed) => Math.round(measureStart[t.measure] + t.off)
-
-  // Tempo: a <sound tempo> beats a metronome mark at the same tick; earlier parts win.
-  const byTick = new Map<number, RawTempo>()
-  for (const t of tempos) {
-    const k = abs(t)
-    const cur = byTick.get(k)
-    if (!cur || t.rank < cur.rank) byTick.set(k, t)
-  }
+    (visits[measure] ??= []).push({ start: acc, position, tieGroup })
+    acc += len
+  })
   const tempoMap = buildTempoMap([...byTick].map(([ticks, t]) => ({ ticks, bpm: t.bpm })), ppq)
   const timeSignatures = normaliseTimeSignatures(timeSigs)
 
@@ -366,7 +401,16 @@ export function parseMusicXml(
   for (const pp of perPart) {
     const info = partInfo.get(pp.id)
     const partName = info?.name || pp.id
-    const merged = mergeTies(pp.notes.map((n) => ({ ...n, start: abs(n), end: abs(n) + n.dur })))
+    const placed: Placed[] = []
+    pp.notes.forEach((measureNotes, measure) => {
+      for (const visit of visits[measure] ?? []) {
+        for (const n of measureNotes) {
+          const start = Math.round(visit.start + n.off)
+          placed.push({ ...n, start, end: start + n.dur, visit })
+        }
+      }
+    })
+    const merged = mergeTies(placed)
     const staves = merged.reduce((mx, n) => Math.max(mx, n.staff), pp.staves)
     const used = new Set(merged.map((n) => n.staff))
     // A two-staff part lists its left hand first, as the MIDI hand split does.
@@ -431,7 +475,7 @@ function voiceLabel(partName: string, staff: number, staves: number, multiPart: 
   return partName
 }
 
-type Placed = RawNote & { start: number; end: number }
+type Placed = RawNote & { start: number; end: number; visit: MeasureVisit }
 
 /**
  * Merges tied notes into one. An open tie is keyed by voice + pitch, so an
@@ -440,11 +484,16 @@ type Placed = RawNote & { start: number; end: number }
  * pitch ending where it starts, which covers cross-voice and cross-staff ties.
  */
 function mergeTies(list: Placed[]): Placed[] {
-  const sorted = [...list].sort((a, b) => a.start - b.start)
+  const sorted = [...list].sort((a, b) => a.start - b.start || a.visit.position - b.visit.position)
   const open = new Map<string, Placed>()
   const out: Placed[] = []
   const meets = (p: Placed, n: Placed) => Math.abs(p.end - n.start) <= 2
+  let tieGroup = 0
   for (const n of sorted) {
+    if (tieGroup !== n.visit.tieGroup) {
+      open.clear()
+      tieGroup = n.visit.tieGroup
+    }
     const key = `${n.voice}:${n.pitch}`
     let prevKey: string | null = null
     if (n.tieStop) {

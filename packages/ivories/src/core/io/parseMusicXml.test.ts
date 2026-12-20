@@ -28,8 +28,13 @@ const rest = (dur: number, extra = '') => `<note><rest/><duration>${dur}</durati
 const attrs = (inner: string) => `<attributes>${inner}</attributes>`
 const m = (...children: string[]) => `<measure>${children.join('')}</measure>`
 const DIV1 = attrs('<divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>')
+const repeatStart = '<barline location="left"><repeat direction="forward"/></barline>'
+const repeatEnd = (times?: string) => `<barline><repeat direction="backward"${times === undefined ? '' : ` times="${times}"`}/></barline>`
+const endingStart = (pass: string) => `<barline location="left"><ending number="${pass}" type="start"/></barline>`
+const endingEnd = (pass: string, type = 'stop') => `<barline><ending number="${pass}" type="${type}"/></barline>`
 
 const one = (body: string) => parseMusicXml(score([['P1', 'Flute', body]]), 'x.musicxml', SCALE_1)
+const events = (s: ReturnType<typeof one>) => s.notes.map((note) => [note.pitch, note.startTicks / Q, note.durTicks / Q])
 
 describe('parseMusicXml', () => {
   it('reads pitches and durations against <divisions>, at the default 120 bpm', () => {
@@ -185,10 +190,153 @@ describe('parseMusicXml', () => {
     expect(s.notes.find((x) => x.pitch === 48)!.startTicks).toBe(4 * Q)
   })
 
-  it('does not unroll repeats (v1): a repeated bar plays once', () => {
-    const s = one(m(DIV1, '<barline location="left"><repeat direction="forward"/></barline>', n('C', 4, 4),
-      '<barline location="right"><repeat direction="backward"/></barline>'))
-    expect(s.notes).toHaveLength(1)
+  it('plays an implicit pickup repeat and the next section with its own repeat count', () => {
+    const s = one(
+      m(DIV1, n('C', 4, 1)) + m(n('D', 4, 4), repeatEnd()) +
+      m(repeatStart, n('E', 4, 2), repeatEnd('3')) + m(n('F', 4, 1)),
+    )
+    expect(events(s)).toEqual([
+      [60, 0, 1], [62, 1, 4], [60, 5, 1], [62, 6, 4],
+      [64, 10, 2], [64, 12, 2], [64, 14, 2], [65, 16, 1],
+    ])
+    expect(new Set(s.notes.map((note) => note.id)).size).toBe(8)
+    expect(s.durationSec).toBe(8.5)
+  })
+
+  it('repeats every part on the shared pickup and short final grid', () => {
+    const s = parseMusicXml(score([
+      ['P1', 'Flute', m(DIV1, n('C', 4, 1)) + m(n('D', 4, 1))],
+      ['P2', 'Cello', m(repeatStart, DIV1, n('C', 3, 1)) + m(n('D', 3, 2), repeatEnd())],
+      ['P3', 'Violin', m(repeatStart, DIV1, rest(1)) + m(rest(2), repeatEnd())],
+    ]), 'parts.musicxml', SCALE_1)
+    expect(events(s)).toEqual([
+      [48, 0, 1], [60, 0, 1], [50, 1, 2], [62, 1, 1],
+      [48, 3, 1], [60, 3, 1], [50, 4, 2], [62, 4, 1],
+    ])
+    expect(s.timeSignatures.map((t) => [t.ticks / Q, t.numerator, t.denominator]))
+      .toEqual([[0, 1, 4], [1, 2, 4], [3, 1, 4], [4, 2, 4]])
+  })
+
+  it('plays multi-bar first and second endings on their respective passes', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 4)) +
+      m(endingStart('1'), n('D', 4, 4)) +
+      m(n('E', 4, 4), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('F', 4, 4)) +
+      m(n('G', 4, 4), endingEnd('2', 'discontinue')) +
+      m(n('A', 4, 4)),
+    )
+    expect(events(s)).toEqual([
+      [60, 0, 4], [62, 4, 4], [64, 8, 4], [60, 12, 4],
+      [65, 16, 4], [67, 20, 4], [69, 24, 4],
+    ])
+  })
+
+  it('returns to the same body from the first two endings before playing the third', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1'), n('D', 4, 1), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('E', 4, 1), endingEnd('2'), repeatEnd()) +
+      m(endingStart('3'), n('F', 4, 1), endingEnd('3', 'discontinue')),
+    )
+    expect(events(s)).toEqual([
+      [60, 0, 1], [62, 1, 1], [60, 2, 1], [64, 3, 1], [60, 4, 1], [65, 5, 1],
+    ])
+  })
+
+  it('infers a third pass after an ending shared by passes 1 and 2', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1, 2'), n('D', 4, 1), endingEnd('1, 2'), repeatEnd()) +
+      m(endingStart('3'), n('E', 4, 1), endingEnd('3', 'discontinue')),
+    )
+    expect(events(s)).toEqual([
+      [60, 0, 1], [62, 1, 1], [60, 2, 1], [62, 3, 1], [60, 4, 1], [64, 5, 1],
+    ])
+  })
+
+  it('keeps the outer repeat open when an inner repeat has several backward barlines', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('B', 3, 1)) +
+      m(repeatStart, n('C', 4, 1)) +
+      m(endingStart('1'), n('D', 4, 1), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('E', 4, 1), endingEnd('2'), repeatEnd()) +
+      m(endingStart('3'), n('F', 4, 1), endingEnd('3', 'discontinue')) +
+      m(n('G', 4, 1), repeatEnd()),
+    )
+    const pass = [59, 60, 62, 60, 64, 60, 65, 67]
+    expect(events(s)).toEqual([...pass, ...pass].map((pitch, tick) => [pitch, tick, 1]))
+  })
+
+  it.each(['3', '33'])('plays in written order when an explicit count cannot reach ending %s', (last) => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1, 2'), n('D', 4, 1), endingEnd('1, 2'), repeatEnd('2')) +
+      m(endingStart(last), n('E', 4, 1), endingEnd(last, 'discontinue')),
+    )
+    expect(events(s)).toEqual([[60, 0, 1], [62, 1, 1], [64, 2, 1]])
+  })
+
+  it('plays in written order when a missing backward barline makes the third pass unreachable', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1'), n('D', 4, 1), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('E', 4, 1), endingEnd('2')) +
+      m(endingStart('3'), n('F', 4, 1), endingEnd('3', 'discontinue')),
+    )
+    expect(events(s)).toEqual([[60, 0, 1], [62, 1, 1], [64, 2, 1], [65, 3, 1]])
+  })
+
+  it('restores inherited tempo and meter and keeps ties on the performed path', () => {
+    const time = (beats: number) => attrs(`<time><beats>${beats}</beats><beat-type>4</beat-type></time>`)
+    const tieStart = '<tie type="start"/>'
+    const tieStop = '<tie type="stop"/>'
+    const s = one(
+      m(DIV1, '<sound tempo="80"/>', n('C', 4, 4, tieStart)) +
+      m(repeatStart, n('C', 4, 4, tieStop + tieStart)) +
+      m(endingStart('1'), time(3), '<sound tempo="120"/>', n('C', 4, 3, tieStop + tieStart), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('C', 4, 3, tieStop), endingEnd('2', 'discontinue')),
+    )
+    expect(events(s)).toEqual([[60, 0, 11], [60, 11, 7]])
+    expect(s.tempoMap.map((t) => [t.ticks / Q, t.bpm])).toEqual([[0, 80], [8, 120], [11, 80]])
+    expect(s.timeSignatures.map((t) => [t.ticks / Q, t.numerator, t.denominator]))
+      .toEqual([[0, 4, 4], [8, 3, 4], [11, 4, 4], [15, 3, 4]])
+    expect(s.durationSec).toBe(12.75)
+  })
+
+  it('restarts a nested repeat on each outer pass', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) + m(repeatStart, n('D', 4, 1), repeatEnd()) +
+      m(n('E', 4, 1), repeatEnd()),
+    )
+    expect(events(s)).toEqual([
+      [60, 0, 1], [62, 1, 1], [62, 2, 1], [64, 3, 1],
+      [60, 4, 1], [62, 5, 1], [62, 6, 1], [64, 7, 1],
+    ])
+  })
+
+  it('prefers the destination tempo over a marker on the barline it jumped from', () => {
+    const s = one(m(repeatStart, DIV1, '<sound tempo="90"/>', n('C', 4, 4), '<sound tempo="120"/>', repeatEnd()))
+    expect(s.tempoMap.map((t) => [t.ticks / Q, t.bpm])).toEqual([[0, 90], [4, 90], [8, 120]])
+    expect(s.durationSec).toBeCloseTo(16 / 3, 6)
+  })
+
+  it('bounds hostile counts and falls back to written order when the expansion budget is exhausted', () => {
+    const huge = one(m(repeatStart, DIV1, n('C', 4, 1), repeatEnd('99999999999999999999')))
+    expect(huge.notes.length).toBeGreaterThan(1)
+    expect(huge.notes.length).toBeLessThanOrEqual(32)
+    const nested = one(m(DIV1) + Array.from({ length: 5 }, (_, i) =>
+      m(repeatStart, n('C', 4, 1)) + (i === 4 ? m(n('D', 4, 1), repeatEnd('32')) : ''),
+    ).join('') + m(n('E', 4, 1), repeatEnd('32')).repeat(4))
+    expect(nested.notes).toHaveLength(10)
+  })
+
+  it('ignores unclosed repeat and ending markers and self-repeats with zero times', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1), repeatEnd('0')) +
+      m(repeatStart, endingStart('2'), n('D', 4, 1)),
+    )
+    expect(events(s)).toEqual([[60, 0, 1], [62, 1, 1]])
   })
 
   it('returns notes sorted by startSec, and retains the raw XML', () => {
@@ -421,32 +569,37 @@ describe('the MuseScore 4-shaped fixture', () => {
     expect(s.tempoMap.map((t) => [t.ticks, t.bpm])).toEqual([[0, 100]])
     expect(s.keySignature).toEqual({ key: 'G', scale: 'major' })
     expect(s.voices.map((v) => v.label)).toEqual(['Left hand', 'Right hand'])
-    // Straight through, repeat and voltas not unrolled: 17 quarters at 100 bpm.
-    expect(s.durationSec).toBeCloseTo(17 * 0.6, 6)
+    // Pickup, repeat body and first ending, repeat body and second ending.
+    expect(s.durationSec).toBeCloseTo(25 * 0.6, 6)
   })
 
   it('places every note: voices, ties with a unison, tuplets, a cross-staff note, grace and harmony ignored', () => {
     const T = Q / 3   // a triplet eighth: three in one beat
-    expect(at(RH)).toEqual([
-      [74, 0, Q],                               // pickup D5
+    const right = [
       [67, Q, 2 * Q], [71, Q, Q],               // voice 2 G4, voice 1 B4 (the slashed grace A5 is skipped)
       [72, 2 * Q, Q],
       [71, 3 * Q, Q], [74, 3 * Q, 3 * Q],       // tied D5 spans the barline despite...
       [74, 4 * Q, Q],                           // ...the untied voice-2 D5 unison inside it
-      [71, 6 * Q + T, T], [72, 6 * Q, T],       // triplet (sorted by start; C5 then B4)
+      [72, 6 * Q, T], [71, 6 * Q + T, T],       // triplet
       [67, 7 * Q, 2 * Q],
-      [67, 13 * Q, 4 * Q],                      // volta 2 bar, after the measure rests
-    ].sort((a, b) => a[1] - b[1] || a[0] - b[0]))
-    expect(at(LH)).toEqual([
+    ]
+    const left = [
       [43, Q, 4 * Q], [50, 3 * Q, 2 * Q], [50, 5 * Q, 2 * Q],
       [69, 6 * Q + 2 * T, T],                   // cross-staff triplet note, voice 1 on staff 2
-      [38, 7 * Q, 2 * Q], [43, 13 * Q, 4 * Q],
+      [38, 7 * Q, 2 * Q],
+    ]
+    const secondPass = (notes: number[][]) => notes.map(([pitch, start, dur]) => [pitch, start + 12 * Q, dur])
+    expect(at(RH)).toEqual([
+      [74, 0, Q], ...right, ...secondPass(right), [67, 21 * Q, 4 * Q],
+    ])
+    expect(at(LH)).toEqual([
+      ...left, ...secondPass(left), [43, 21 * Q, 4 * Q],
     ])
   })
 
   it('accents bar lines, not the pickup grid', () => {
     const accents = beatTimes(s, SCALE_1).filter((b) => b.accent).map((b) => Math.round(b.sec * 1000))
-    expect(accents).toEqual([0, 0.6, 3.0, 5.4, 7.8, 10.2].map((x) => Math.round(x * 1000)))
+    expect(accents).toEqual([0, 600, 3000, 5400, 7800, 10200, 12600, 15000])
   })
 
   it('an .mxl whose container lists a PDF rootfile first still opens the MusicXML one', () => {
