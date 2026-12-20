@@ -11,7 +11,7 @@ Next ID: 0004
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0001 | Guitar/bass fretboard template and Tele artwork (existing WIP) | in-review | lead / Codex; earlier Astra and ClaudeCRF work | orch/0001-fretboard-baseline | [draft #5](https://github.com/pepperhorn/tickle-me-ivories/pull/5) | /home/shaun/tickle-me-ivorys | prior shared-checkout tasks ended; no active dispatch | [existing design](../superpowers/specs/2026-10-26-fretted-instrument-views-design.md) | — | — | 2026-10-26 |
 | 0002 | More realistic Tele artwork | proposed | lead / Codex (design) | master (docs only) | — | /home/shaun/tickle-me-ivorys | — | [spec](../specs/0002-realistic-tele-artwork.md) | [draft plan](../plans/0002-realistic-tele-artwork.md) | — | 2026-10-26 |
-| 0003 | [quick] MusicXML repeat playback | dispatched | codex/gpt-6.2-sol | orch/0003-repeats | — | T3 | 0003-impl-r1 | — | — | [dispatch](../handoffs/2026-12-20-0003-repeats--lead-to-sol.md) | 2026-12-20 |
+| 0003 | [quick] MusicXML repeat playback | dispatched | codex/gpt-6.2-sol | orch/0003-repeats | — | MAKE WSL | 0003-impl-r1-wsl | — | — | [dispatch](../handoffs/2026-12-20-0003-repeats--lead-to-sol.md) | 2026-12-20 |
 
 Item 0001 tracks work that predates orchestration. The visual template, CSS
 skins, scene integration, B-flat preference, and partial ClaudeCRF Tele artwork
@@ -35,8 +35,10 @@ review or final visual acceptance; do not merge until those gates are met.
 
 ## Log
 <!-- One line per status change, newest first: YYYY-MM-DD NNNN old→new — note -->
+2026-12-20 0003 dispatched — T3 requires linked environment for cross-project work. MAKE WSL task node:delegated-task:command%3Amcp%3Ab904528f-338a-4010-8073-7a2fb4d8d3c8%3Aremote-delegate%3A0003-impl-r1-wsl child mcp:launch:a0a2ea580ba5e87f6ffed1be6b32267b529e63b46afb0b62b48edeeb2b68532d. Use original archive there if available and public pages for verification.
 2026-12-20 0003 proposed→dispatched — User requested repeat fix (BeCreative S90). Pinned 6.1-sol unavailable, nearest 6.2-sol high per §2. No release authorised.
 2026-10-26 0001 proposed→in-review — Owner requested WIP PR; branch pushed and draft #5 opened at 9591a65, linked to T3. Review not yet dispatched.
+2026-12-20 0003 dispatched — T3 requires linked environment for cross-project work. MAKE WSL task node:delegated-task:command%3Amcp%3Ab904528f-338a-4010-8073-7a2fb4d8d3c8%3Aremote-delegate%3A0003-impl-r1-wsl child mcp:launch:a0a2ea580ba5e87f6ffed1be6b32267b529e63b46afb0b62b48edeeb2b68532d. Use original archive there if available and public pages for verification.
 2026-12-20 0003 proposed→dispatched — User requested repeat fix (BeCreative S90). Pinned 6.1-sol unavailable, nearest 6.2-sol high per §2. No release authorised.
 2026-10-26 0001 proposed→proposed — Owner authorised baseline commit on orch/0001-fretboard-baseline; no code pushed to master or PR opened by this preservation step.
 2026-10-26 0002 —→proposed — Original SVG design study and draft spec/plan prepared after request for realism; live app unchanged, no implementation dispatched.
