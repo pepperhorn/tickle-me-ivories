@@ -25,3 +25,9 @@ GBrain projects/tickle-me-ivories. Package guide absent on master, recovered fro
 None.
 
 ## Receiver ack
+
+Acknowledged by Sol, 2026-12-21. I will expand MusicXML barline repeats in
+performance order, preserve source-measure timing and part alignment, and
+verify automated regressions plus the four published First Songs scores on
+MAKE WSL. The fetched origin/master is fd972af and contains 852bb34. I will
+open a draft PR and return the verification evidence to the lead.
