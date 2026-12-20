@@ -3,7 +3,7 @@
 > Single writer: the **lead**, on the main branch only. Implementers report status through their return handoff.
 > Status: proposed · specced · planned · dispatched · in-review · changes-requested · ready · merged · closed · blocked · parked
 
-Next ID: 0003
+Next ID: 0004
 
 ## Active
 
@@ -11,6 +11,7 @@ Next ID: 0003
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0001 | Guitar/bass fretboard template and Tele artwork (existing WIP) | in-review | lead / Codex; earlier Astra and ClaudeCRF work | orch/0001-fretboard-baseline | [draft #5](https://github.com/pepperhorn/tickle-me-ivories/pull/5) | /home/shaun/tickle-me-ivorys | prior shared-checkout tasks ended; no active dispatch | [existing design](../superpowers/specs/2026-10-26-fretted-instrument-views-design.md) | — | — | 2026-10-26 |
 | 0002 | More realistic Tele artwork | proposed | lead / Codex (design) | master (docs only) | — | /home/shaun/tickle-me-ivorys | — | [spec](../specs/0002-realistic-tele-artwork.md) | [draft plan](../plans/0002-realistic-tele-artwork.md) | — | 2026-10-26 |
+| 0003 | [quick] MusicXML repeat playback | dispatched | codex/gpt-6.2-sol | orch/0003-repeats | — | T3 | 0003-impl-r1 | — | — | [dispatch](../handoffs/2026-12-20-0003-repeats--lead-to-sol.md) | 2026-12-20 |
 
 Item 0001 tracks work that predates orchestration. The visual template, CSS
 skins, scene integration, B-flat preference, and partial ClaudeCRF Tele artwork
@@ -34,7 +35,9 @@ review or final visual acceptance; do not merge until those gates are met.
 
 ## Log
 <!-- One line per status change, newest first: YYYY-MM-DD NNNN old→new — note -->
+2026-12-20 0003 proposed→dispatched — User requested repeat fix (BeCreative S90). Pinned 6.1-sol unavailable, nearest 6.2-sol high per §2. No release authorised.
 2026-10-26 0001 proposed→in-review — Owner requested WIP PR; branch pushed and draft #5 opened at 9591a65, linked to T3. Review not yet dispatched.
+2026-12-20 0003 proposed→dispatched — User requested repeat fix (BeCreative S90). Pinned 6.1-sol unavailable, nearest 6.2-sol high per §2. No release authorised.
 2026-10-26 0001 proposed→proposed — Owner authorised baseline commit on orch/0001-fretboard-baseline; no code pushed to master or PR opened by this preservation step.
 2026-10-26 0002 —→proposed — Original SVG design study and draft spec/plan prepared after request for realism; live app unchanged, no implementation dispatched.
 2026-10-26 0001 —→proposed — Adopted existing uncommitted fretboard WIP for tracking; not dispatched or approved through the new workflow.
