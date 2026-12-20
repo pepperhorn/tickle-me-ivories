@@ -232,6 +232,61 @@ describe('parseMusicXml', () => {
     ])
   })
 
+  it('returns to the same body from the first two endings before playing the third', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1'), n('D', 4, 1), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('E', 4, 1), endingEnd('2'), repeatEnd()) +
+      m(endingStart('3'), n('F', 4, 1), endingEnd('3', 'discontinue')),
+    )
+    expect(events(s)).toEqual([
+      [60, 0, 1], [62, 1, 1], [60, 2, 1], [64, 3, 1], [60, 4, 1], [65, 5, 1],
+    ])
+  })
+
+  it('infers a third pass after an ending shared by passes 1 and 2', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1, 2'), n('D', 4, 1), endingEnd('1, 2'), repeatEnd()) +
+      m(endingStart('3'), n('E', 4, 1), endingEnd('3', 'discontinue')),
+    )
+    expect(events(s)).toEqual([
+      [60, 0, 1], [62, 1, 1], [60, 2, 1], [62, 3, 1], [60, 4, 1], [64, 5, 1],
+    ])
+  })
+
+  it('keeps the outer repeat open when an inner repeat has several backward barlines', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('B', 3, 1)) +
+      m(repeatStart, n('C', 4, 1)) +
+      m(endingStart('1'), n('D', 4, 1), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('E', 4, 1), endingEnd('2'), repeatEnd()) +
+      m(endingStart('3'), n('F', 4, 1), endingEnd('3', 'discontinue')) +
+      m(n('G', 4, 1), repeatEnd()),
+    )
+    const pass = [59, 60, 62, 60, 64, 60, 65, 67]
+    expect(events(s)).toEqual([...pass, ...pass].map((pitch, tick) => [pitch, tick, 1]))
+  })
+
+  it.each(['3', '33'])('plays in written order when an explicit count cannot reach ending %s', (last) => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1, 2'), n('D', 4, 1), endingEnd('1, 2'), repeatEnd('2')) +
+      m(endingStart(last), n('E', 4, 1), endingEnd(last, 'discontinue')),
+    )
+    expect(events(s)).toEqual([[60, 0, 1], [62, 1, 1], [64, 2, 1]])
+  })
+
+  it('plays in written order when a missing backward barline makes the third pass unreachable', () => {
+    const s = one(
+      m(repeatStart, DIV1, n('C', 4, 1)) +
+      m(endingStart('1'), n('D', 4, 1), endingEnd('1'), repeatEnd()) +
+      m(endingStart('2'), n('E', 4, 1), endingEnd('2')) +
+      m(endingStart('3'), n('F', 4, 1), endingEnd('3', 'discontinue')),
+    )
+    expect(events(s)).toEqual([[60, 0, 1], [62, 1, 1], [64, 2, 1], [65, 3, 1]])
+  })
+
   it('restores inherited tempo and meter and keeps ties on the performed path', () => {
     const time = (beats: number) => attrs(`<time><beats>${beats}</beats><beat-type>4</beat-type></time>`)
     const tieStart = '<tie type="start"/>'
